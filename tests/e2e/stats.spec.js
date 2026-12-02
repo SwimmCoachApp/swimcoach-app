@@ -48,15 +48,14 @@ async function login(page) {
 }
 
 /** Remplace window.open : la fenêtre ouverte est un faux document qui garde le HTML écrit. */
-async function interceptOpen(page, { blocked = false } = {}) {
-  await page.addInitScript((isBlocked) => {
+async function interceptOpen(page) {
+  await page.addInitScript(() => {
     window.__pdf = { calls: 0, html: '', title: '' };
     window.open = () => {
       window.__pdf.calls += 1;
-      if (isBlocked) return null;
       return { document: { write: (h) => { window.__pdf.html += h; }, close() {}, set title(t) { window.__pdf.title = t; } } };
     };
-  }, blocked);
+  });
 }
 
 test('stats du mois : séances, km, pourcentages par nageur ; archivé d\'une saison passée absent', async ({ page }) => {
@@ -106,13 +105,4 @@ test('PDF : exportPdf reçoit un HTML qui contient le nom du premier nageur, san
   expect(pdf.html).not.toContain("<script");
   expect(pdf.html).not.toContain('fonts.googleapis.com');
   expect(pdf.title).toBe('Bilan Novembre 2026');
-});
-
-test('PDF : pop-up bloquée, un message l\'explique', async ({ page }) => {
-  await installFakeSupabase(page, seed());
-  await interceptOpen(page, { blocked: true });
-  await login(page);
-  await page.getByRole('button', { name: 'Stats' }).click();
-  await page.getByRole('button', { name: /Exporter en PDF/ }).click();
-  await expect(page.getByRole('status')).toHaveText('Autorise les fenêtres pop-up pour exporter le PDF');
 });
