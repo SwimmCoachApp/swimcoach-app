@@ -43,9 +43,10 @@ const workingHtml = html`<div class="pdf-spin" aria-hidden="true"></div>
   <div class="dialog-text" id="pdf-progress" role="status">Quelques secondes.</div>
   <div class="dialog-actions"><button type="button" class="btn-full btn-ghost" data-pdf="cancel">Annuler</button></div>`;
 
-const errorHtml = html`<div class="dialog-icon" aria-hidden="true">⚠️</div>
+const errorHtml = (detail) => html`<div class="dialog-icon" aria-hidden="true">⚠️</div>
   <div class="dialog-title">PDF impossible à créer</div>
   <div class="dialog-text">Le bilan n'a pas pu être mis en page. Réessaie, ou ferme puis rouvre l'application.</div>
+  <div class="dialog-detail">Détail : ${detail}</div>
   <div class="dialog-actions"><button type="button" class="btn-full btn-accent" data-pdf="close">Fermer</button></div>`;
 
 function readyHtml(share) {
@@ -105,7 +106,7 @@ export async function exportPdfFile(source, name) {
   } catch (err) {
     if (controller.signal.aborted) return;
     console.error('Export PDF', err);
-    overlay.innerHTML = box(errorHtml, 'PDF impossible à créer');
+    overlay.innerHTML = box(errorHtml(String(err?.message ?? err).slice(0, 200)), 'PDF impossible à créer');
     overlay.querySelector('[data-pdf]')?.focus();
   }
 }

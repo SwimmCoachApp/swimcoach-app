@@ -125,6 +125,7 @@ describe('exportPdfFile', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     await exportPdfFile('<html></html>', 'B');
     expect(panel().querySelector('.dialog-title').textContent).toBe('PDF impossible à créer');
+    expect(panel().querySelector('.dialog-detail').textContent).toBe('Détail : canvas trop grand'); // de quoi diagnostiquer sur un téléphone
     expect(button('cancel')).toBeNull();
     button('close').click();
     expect(panel()).toBeNull();

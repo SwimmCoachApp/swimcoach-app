@@ -32,18 +32,45 @@ export function paper(source) {
   return /<head[^>]*>/i.test(source) ? source.replace(/<head[^>]*>/i, (open) => open + head) : head + source;
 }
 
-/** @returns {Promise<HTMLIFrameElement>} cadre hors écran, chargé */
+const LOAD_TIMEOUT = 15000;
+
+/** @returns {boolean} le cadre contient le document du bilan (et non l'iframe vide qu'un navigateur charge d'abord) */
+const hasDocument = (frame) => !!frame.contentDocument?.querySelector('meta[http-equiv="Content-Security-Policy"]');
+
+/** @returns {Promise<HTMLIFrameElement>} cadre hors écran, avec le document du bilan chargé */
 function openFrame(source) {
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden', 'true');
   frame.tabIndex = -1;
   frame.style.cssText = `position:fixed;left:-10000px;top:0;width:${PAGE_W}px;height:${PAGE_H}px;border:0;opacity:0;pointer-events:none;`;
+  // Le contenu est posé avant l'insertion. Une iframe insérée vide déclenche tout de suite un « load » à vide
+  // (Safari charge le contenu un peu plus tard) : on n'accepte donc que le « load » où le document est là.
+  frame.srcdoc = paper(source);
   return new Promise((resolve, reject) => {
-    frame.addEventListener('load', () => resolve(frame), { once: true });
-    frame.addEventListener('error', () => reject(new Error('Document du PDF illisible')), { once: true });
+    const fail = (message) => {
+      clearTimeout(timer);
+      frame.remove();
+      reject(new Error(message));
+    };
+    const timer = setTimeout(() => fail('document trop long à charger'), LOAD_TIMEOUT);
+    frame.addEventListener('load', () => {
+      if (!hasDocument(frame)) return;
+      clearTimeout(timer);
+      resolve(frame);
+    });
+    frame.addEventListener('error', () => fail('document illisible'));
     document.body.append(frame);
-    frame.srcdoc = paper(source);
   });
+}
+
+/** Rattache l'étape en cours à l'erreur : le message affiché dit où ça a échoué. */
+async function step(name, work) {
+  try {
+    return await work();
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    throw Object.assign(new Error(`${name} : ${err?.message ?? err}`), { cause: err });
+  }
 }
 
 /**
@@ -99,14 +126,14 @@ function jpegBytes(canvas) {
  */
 export async function renderPdf(source, title, { signal, onProgress } = {}) {
   const stop = () => { if (signal?.aborted) throw new DOMException('PDF annulé', 'AbortError'); };
-  const [{ default: html2canvas }, frame] = await Promise.all([import('html2canvas'), openFrame(source)]);
+  const [{ default: html2canvas }, frame] = await step('chargement', () => Promise.all([import('html2canvas'), openFrame(source)]));
   try {
     stop();
     const doc = frame.contentDocument;
-    await doc.fonts.ready; // les mesures ci-dessous dépendent des polices
+    await step('polices', () => doc.fonts.ready); // les mesures ci-dessous dépendent des polices
     frame.style.height = `${doc.documentElement.scrollHeight}px`;
-    const blocks = measureBlocks(doc);
-    if (!blocks.length) throw new Error('Document vide');
+    const blocks = await step('mesure', () => measureBlocks(doc));
+    if (!blocks.length) throw new Error('mesure : document vide');
     const firstTop = Math.round(blocks[0].top);
     const margin = Math.max(firstTop, MIN_MARGIN);
     const pages = planPages(blocks, { pageH: PAGE_H, top: margin, bottom: firstTop, firstTop });
@@ -118,11 +145,11 @@ export async function renderPdf(source, title, { signal, onProgress } = {}) {
       const last = slices[slices.length - 1];
       const from = Math.round(blocks[first.block].top + first.srcY);
       const to = Math.round(blocks[last.block].top + last.srcY + last.h);
-      const strip = await html2canvas(doc.documentElement, {
+      const strip = await step(`photo page ${index + 1}`, () => html2canvas(doc.documentElement, {
         scale: SCALE, x: 0, y: from, width: PAGE_W, height: Math.max(1, to - from),
         windowWidth: PAGE_W, windowHeight: Math.ceil(doc.documentElement.scrollHeight),
         backgroundColor: '#ffffff', logging: false,
-      });
+      }));
       const canvas = document.createElement('canvas');
       canvas.width = PAGE_W * SCALE;
       canvas.height = PAGE_H * SCALE;
@@ -131,11 +158,11 @@ export async function renderPdf(source, title, { signal, onProgress } = {}) {
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(strip, 0, first.y * SCALE);
       strip.width = strip.height = 0; // rend la mémoire tout de suite (iPhone)
-      out.push({ data: await jpegBytes(canvas), width: canvas.width, height: canvas.height });
+      out.push({ data: await step(`image page ${index + 1}`, () => jpegBytes(canvas)), width: canvas.width, height: canvas.height });
       canvas.width = canvas.height = 0;
       onProgress?.(index + 1, pages.length);
     }
-    return makePdf(out, title);
+    return await step('assemblage', () => makePdf(out, title));
   } finally {
     frame.remove();
   }
