@@ -115,6 +115,25 @@ test.describe('appli installée sur iPhone : le bilan devient un fichier PDF à 
     if (process.env.PDF_KEEP) writeFileSync(process.env.PDF_KEEP, readFileSync(file));
   });
 
+  test('Safari charge le document du PDF en différé : le bilan est mesuré une fois chargé, pas à la place d\'une iframe vide', async ({ page }) => {
+    // Régression iPhone (« PDF impossible à créer ») : une iframe ajoutée sans contenu déclenche tout de suite un « load » à vide.
+    // Chrome remplace le contenu aussitôt, Safari plus tard : on retarde donc srcdoc pour reproduire Safari.
+    await installFakeSupabase(page, seed(12));
+    await iphoneApp(page);
+    await page.addInitScript(() => {
+      const real = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'srcdoc');
+      Object.defineProperty(HTMLIFrameElement.prototype, 'srcdoc', {
+        get: real.get,
+        set(value) { setTimeout(() => real.set.call(this, value), 150); },
+        configurable: true,
+      });
+    });
+    await login(page);
+    await page.getByRole('button', { name: 'Stats' }).click();
+    await page.getByRole('button', { name: /Exporter en PDF/ }).click();
+    await expect(page.getByRole('dialog', { name: 'PDF prêt' })).toBeVisible({ timeout: 60000 });
+  });
+
   test('beaucoup de nageurs : le bilan passe sur plusieurs pages sans page vide', async ({ page }) => {
     await installFakeSupabase(page, seed(45));
     await iphoneApp(page);
@@ -169,4 +188,25 @@ test('navigateur dont la pop-up est refusée : même parcours, plus de message �
   await page.getByRole('button', { name: /Exporter en PDF/ }).click();
   await expect(page.getByRole('dialog', { name: 'PDF prêt' })).toBeVisible({ timeout: 60000 });
   await expect(page.getByRole('status').filter({ hasText: 'pop-up' })).toHaveCount(0);
+});
+
+test.describe('écran d\'iPhone (390 px, 3×, tactile)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
+
+  test('le PDF A4 est le même que sur grand écran : la largeur de la fenêtre ne change pas la mise en page', async ({ page }) => {
+    await installFakeSupabase(page, seed(12));
+    await iphoneApp(page);
+    await login(page);
+    await page.getByRole('button', { name: 'Stats' }).click();
+    await page.getByRole('button', { name: /Exporter en PDF/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'PDF prêt' });
+    await expect(dialog).toBeVisible({ timeout: 60000 });
+    await dialog.getByRole('button', { name: 'Partager' }).tap();
+    await expect(dialog).toBeHidden();
+    const shared = await page.evaluate(() => window.__shared);
+    test.skip(!has('pdfinfo') || !has('pdftoppm'), 'poppler absent');
+    const { pages, tops } = inspect(shared.base64);
+    expect(pages).toBe(1);
+    expect(tops[0][0]).toBeLessThan(60); // bandeau marine en haut
+  });
 });
