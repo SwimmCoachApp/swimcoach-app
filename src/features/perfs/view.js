@@ -255,7 +255,13 @@ const PDF_CSS = `
   tbody td{padding:7px 10px;border-bottom:1px solid #E3E8F0;font-size:11px;vertical-align:middle;}
   tbody tr.is-best{background:#FFF6D6;}
   tbody tr.mt-row{background:#F1FBFD;}
-  tbody tr.splits-row td{padding-top:0;font-size:10px;color:#5B6B8A;letter-spacing:.1px;}
+  tbody tr.splits-row{break-inside:avoid;page-break-inside:avoid;}
+  tbody tr.splits-row td{padding:0 10px 9px;font-size:10px;color:#5B6B8A;}
+  .sp-grid{display:flex;flex-wrap:wrap;gap:4px 30px;}
+  .sp-col{display:grid;grid-template-columns:auto auto auto;column-gap:10px;row-gap:1px}
+  .sp-d{font-weight:700;color:#0A1F44;text-align:right;}
+  .sp-l{text-align:right;color:#64748B;}
+  .sp-c{min-width:44px;font-weight:700;color:#0A1F44;text-align:right;}
   .col-date{white-space:nowrap;color:#475569;width:90px;}
   .col-comp{max-width:180px;overflow:hidden;text-overflow:ellipsis;}
   .col-event{white-space:nowrap;}
@@ -316,16 +322,29 @@ export function splitsPanelHtml(id, splits) {
   </div>`;
 }
 
-/** Ligne des passages pour le bilan PDF (« 50 : 42.28 · 100 : 1:32.21 (49.93) · … »), '' sans passages. */
-export function splitsLine(p) {
+const SPLITS_PER_COLUMN = 8; // au-delà, les passages continuent dans une colonne à côté : une 1500 m ne fait pas 30 lignes
+
+/**
+ * Temps de passage d'une course pour le bilan PDF, une ligne par passage : distance, (temps du tronçon), temps cumulé.
+ * Le premier passage n'écrit son temps qu'une fois (tronçon et cumul sont identiques). '' sans passages.
+ * @param {{splits?: object[]|null}} p
+ * @returns {string}
+ */
+export function splitsGridHtml(p) {
   const splits = splitsOf(p);
-  return splits.map((s, i) => (i === 0 ? `${s.dist} : ${s.cumul}` : `${s.dist} : ${s.cumul}${s.lap ? ` (${s.lap})` : ''}`)).join(' · ');
+  if (!splits.length) return '';
+  const line = (s) => html`<span class="sp-d">${s.dist}</span><span class="sp-l">${s.lap ? `(${s.lap})` : ''}</span><span class="sp-c">${s.cumul === s.lap ? '' : s.cumul}</span>`;
+  const columns = [];
+  for (let i = 0; i < splits.length; i += SPLITS_PER_COLUMN) {
+    columns.push(html`<div class="sp-col">${raw(splits.slice(i, i + SPLITS_PER_COLUMN).map(line).join(''))}</div>`);
+  }
+  return html`<div class="sp-grid">${raw(columns.join(''))}</div>`;
 }
 
-/** Rangée du PDF sous une course, avec ses passages ; '' sans passages. */
+/** Rangée du PDF sous une course, avec ses passages en colonnes ; '' sans passages. */
 function splitsRow(p, cols) {
-  const line = splitsLine(p);
-  return line ? html`<tr class="splits-row"><td colspan="${cols}">${line}</td></tr>` : '';
+  const grid = splitsGridHtml(p);
+  return grid ? html`<tr class="splits-row"><td colspan="${cols}">${raw(grid)}</td></tr>` : '';
 }
 
 function rankHtml(rank) {
