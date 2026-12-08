@@ -1,8 +1,9 @@
 /**
  * Bilan en fichier PDF, pour les appareils où la fenêtre d'impression ne s'ouvre pas (appli installée sur
- * l'écran d'accueil d'un iPhone, pop-up refusée). Une fenêtre suit la création du PDF, puis propose
- * « Partager » (feuille de partage : Imprimer, Fichiers, Mail…) ou « Télécharger ». Le partage est lancé
- * directement par le toucher sur le bouton : iOS refuse de l'ouvrir plus de quelques secondes après un geste.
+ * l'écran d'accueil d'un iPhone, pop-up refusée). Une fenêtre suit la création du PDF, puis l'aperçu des pages
+ * s'affiche en plein écran, avec « Partager / Imprimer » (feuille de partage : Imprimer, Fichiers, Mail…) ou
+ * « Télécharger ». Le partage est lancé directement par le toucher sur le bouton : iOS refuse de l'ouvrir
+ * plus de quelques secondes après un geste.
  */
 import { html, raw } from '../../core/html.js';
 import { toast } from '../../app/toast.js';
@@ -49,14 +50,24 @@ const errorHtml = (detail) => html`<div class="dialog-icon" aria-hidden="true">�
   <div class="dialog-detail">Détail : ${detail}</div>
   <div class="dialog-actions"><button type="button" class="btn-full btn-accent" data-pdf="close">Fermer</button></div>`;
 
-function readyHtml(share) {
-  return html`<div class="dialog-icon" aria-hidden="true">📄</div>
-    <div class="dialog-title">PDF prêt</div>
-    <div class="dialog-text">${share ? 'Touche « Partager », puis choisis « Imprimer » ou « Enregistrer dans Fichiers ».' : 'Touche « Télécharger » : le fichier arrive dans tes téléchargements, prêt à imprimer.'}</div>
-    <div class="dialog-actions">
-      <button type="button" class="btn-full btn-ghost" data-pdf="close">Fermer</button>
-      <button type="button" class="btn-full btn-accent" data-pdf="${share ? 'share' : 'download'}">${share ? 'Partager' : 'Télécharger'}</button>
-    </div>`;
+/** Aperçu plein écran : les pages telles qu'elles seront imprimées, puis l'action en bas (pouce). */
+function previewHtml({ name, urls, share }) {
+  const many = urls.length > 1;
+  const pages = urls.map((url, i) => html`<figure class="pdf-page">
+    <img src="${url}" alt="Page ${i + 1} sur ${urls.length}" decoding="async" />
+    ${raw(many ? html`<figcaption class="pdf-page-num">Page ${i + 1} sur ${urls.length}</figcaption>` : '')}
+  </figure>`);
+  return html`<div class="pdf-preview-box" role="dialog" aria-modal="true" aria-label="Aperçu du PDF">
+    <div class="pdf-preview-bar">
+      <button type="button" class="pdf-preview-btn" data-pdf="close">Fermer</button>
+      <div class="pdf-preview-title">${name}</div>
+      <button type="button" class="pdf-preview-btn" data-pdf="zoom" aria-pressed="false">Agrandir</button>
+    </div>
+    <div class="pdf-preview-scroll"><div class="pdf-pages">${raw(pages.join(''))}</div></div>
+    <div class="pdf-preview-foot">
+      <button type="button" class="btn-full btn-accent" data-pdf="${share ? 'share' : 'download'}">${share ? 'Partager / Imprimer' : 'Télécharger'}</button>
+    </div>
+  </div>`;
 }
 
 /**
@@ -69,10 +80,12 @@ export async function exportPdfFile(source, name) {
   if (current) return; // un seul PDF à la fois : le second toucher ne relance rien
   const controller = new AbortController();
   const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay dialog open';
+  overlay.className = 'pdf-overlay modal-overlay dialog open';
+  let urls = [];
   const close = () => {
     controller.abort();
     overlay.remove();
+    for (const url of urls) URL.revokeObjectURL(url);
     current = null;
   };
   current = { close };
@@ -81,10 +94,16 @@ export async function exportPdfFile(source, name) {
   overlay.addEventListener('click', (ev) => {
     const action = ev.target instanceof Element ? ev.target.closest('[data-pdf]')?.dataset.pdf : null;
     if (action === 'cancel' || action === 'close') close();
-    else if (action === 'download' && file) download(file);
+    else if (action === 'zoom') {
+      const zoomed = overlay.querySelector('.pdf-pages')?.classList.toggle('zoom');
+      const btn = overlay.querySelector('[data-pdf="zoom"]');
+      btn.textContent = zoomed ? 'Réduire' : 'Agrandir';
+      btn.setAttribute('aria-pressed', String(zoomed));
+      if (!zoomed) overlay.querySelector('.pdf-preview-scroll').scrollLeft = 0;
+    } else if (action === 'download' && file) download(file);
     else if (action === 'share' && file) {
       // Appel direct, sans attendre : c'est ce toucher qui autorise iOS à ouvrir la feuille de partage.
-      navigator.share({ files: [file], title: name }).then(close, (err) => {
+      navigator.share({ files: [file], title: name }).catch((err) => {
         if (err?.name !== 'AbortError') toast('Partage impossible : réessaie');
       });
     }
@@ -92,7 +111,7 @@ export async function exportPdfFile(source, name) {
   document.body.append(overlay);
   overlay.querySelector('[data-pdf]')?.focus();
   try {
-    const bytes = await renderPdf(source, name, {
+    const { pdf, pages } = await renderPdf(source, name, {
       signal: controller.signal,
       onProgress: (done, total) => {
         const el = overlay.querySelector('#pdf-progress');
@@ -100,8 +119,10 @@ export async function exportPdfFile(source, name) {
       },
     });
     if (controller.signal.aborted) return;
-    file = new File([bytes], pdfFileName(name), { type: 'application/pdf' });
-    overlay.innerHTML = box(readyHtml(canShareFile(file)), 'PDF prêt');
+    file = new File([pdf], pdfFileName(name), { type: 'application/pdf' });
+    urls = pages.map((data) => URL.createObjectURL(new Blob([data], { type: 'image/jpeg' })));
+    overlay.className = 'pdf-overlay pdf-preview';
+    overlay.innerHTML = previewHtml({ name, urls, share: canShareFile(file) });
     overlay.querySelector('[data-pdf="share"], [data-pdf="download"]')?.focus();
   } catch (err) {
     if (controller.signal.aborted) return;

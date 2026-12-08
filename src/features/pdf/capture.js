@@ -121,7 +121,7 @@ function jpegBytes(canvas) {
  * @param {string} source document HTML complet du bilan (polices déjà incluses)
  * @param {string} title titre du fichier
  * @param {{signal?: AbortSignal, onProgress?: (done: number, total: number) => void}} [opts]
- * @returns {Promise<Uint8Array>} le fichier PDF
+ * @returns {Promise<{pdf: Uint8Array, pages: Uint8Array[]}>} le fichier PDF et l'image JPEG de chaque page (pour l'aperçu)
  * @throws {DOMException} AbortError si `signal` est annulé
  */
 export async function renderPdf(source, title, { signal, onProgress } = {}) {
@@ -162,7 +162,8 @@ export async function renderPdf(source, title, { signal, onProgress } = {}) {
       canvas.width = canvas.height = 0;
       onProgress?.(index + 1, pages.length);
     }
-    return await step('assemblage', () => makePdf(out, title));
+    const pdf = await step('assemblage', () => makePdf(out, title));
+    return { pdf, pages: out.map((page) => page.data) };
   } finally {
     frame.remove();
   }
