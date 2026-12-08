@@ -97,9 +97,16 @@ test.describe('appli installée sur iPhone : le bilan devient un fichier PDF à 
     await login(page);
     await page.getByRole('button', { name: 'Stats' }).click();
     await page.getByRole('button', { name: /Exporter en PDF/ }).click();
-    const dialog = page.getByRole('dialog', { name: 'PDF prêt' });
+    const dialog = page.getByRole('dialog', { name: 'Aperçu du PDF' });
     await expect(dialog).toBeVisible({ timeout: 60000 });
-    await dialog.getByRole('button', { name: 'Partager' }).click();
+    const sheets = dialog.locator('.pdf-page img');
+    await expect(sheets).toHaveCount(1); // 12 nageurs : une page, montrée en aperçu avant tout partage
+    await expect.poll(() => sheets.first().evaluate((img) => img.complete && img.naturalWidth)).toBe(1588);
+    await expect(dialog.locator('.pdf-preview-title')).toHaveText('Bilan Novembre 2026');
+    await dialog.getByRole('button', { name: 'Partager / Imprimer' }).click();
+    await expect.poll(() => page.evaluate(() => window.__shared !== null)).toBe(true);
+    await expect(dialog).toBeVisible(); // l'aperçu reste : on peut imprimer puis revenir
+    await dialog.getByRole('button', { name: 'Fermer' }).click();
     await expect(dialog).toBeHidden();
     const shared = await page.evaluate(() => window.__shared);
     expect(await page.evaluate(() => window.__opened)).toBe(0);
@@ -131,7 +138,7 @@ test.describe('appli installée sur iPhone : le bilan devient un fichier PDF à 
     await login(page);
     await page.getByRole('button', { name: 'Stats' }).click();
     await page.getByRole('button', { name: /Exporter en PDF/ }).click();
-    await expect(page.getByRole('dialog', { name: 'PDF prêt' })).toBeVisible({ timeout: 60000 });
+    await expect(page.getByRole('dialog', { name: 'Aperçu du PDF' })).toBeVisible({ timeout: 60000 });
   });
 
   test('beaucoup de nageurs : le bilan passe sur plusieurs pages sans page vide', async ({ page }) => {
@@ -140,14 +147,16 @@ test.describe('appli installée sur iPhone : le bilan devient un fichier PDF à 
     await login(page);
     await page.getByRole('button', { name: 'Stats' }).click();
     await page.getByRole('button', { name: /Exporter en PDF/ }).click();
-    const dialog = page.getByRole('dialog', { name: 'PDF prêt' });
+    const dialog = page.getByRole('dialog', { name: 'Aperçu du PDF' });
     await expect(dialog).toBeVisible({ timeout: 90000 });
-    await dialog.getByRole('button', { name: 'Partager' }).click();
-    await expect(dialog).toBeHidden();
+    await dialog.getByRole('button', { name: 'Partager / Imprimer' }).click();
+    await expect.poll(() => page.evaluate(() => window.__shared !== null)).toBe(true);
     const shared = await page.evaluate(() => window.__shared);
     test.skip(!has('pdfinfo') || !has('pdftoppm'), 'poppler absent');
     const { pages, file } = inspect(shared.base64);
     expect(pages).toBeGreaterThanOrEqual(2);
+    await expect(dialog.locator('.pdf-page img')).toHaveCount(pages); // l'aperçu montre toutes les pages du PDF
+    await expect(dialog.locator('.pdf-page-num')).toHaveText(Array.from({ length: pages }, (_, i) => `Page ${i + 1} sur ${pages}`));
     if (process.env.PDF_KEEP_MANY) writeFileSync(process.env.PDF_KEEP_MANY, readFileSync(file));
   });
 
@@ -160,9 +169,9 @@ test.describe('appli installée sur iPhone : le bilan devient un fichier PDF à 
     const working = page.getByRole('dialog', { name: 'Création du PDF' });
     await expect(working).toBeVisible();
     await working.getByRole('button', { name: 'Annuler' }).click();
-    await expect(page.locator('.modal-overlay.dialog')).toHaveCount(0);
+    await expect(page.locator('.pdf-overlay')).toHaveCount(0);
     await page.waitForTimeout(1500);
-    await expect(page.locator('.modal-overlay.dialog')).toHaveCount(0); // la création arrêtée ne rouvre rien
+    await expect(page.locator('.pdf-overlay')).toHaveCount(0); // la création arrêtée ne rouvre rien
     expect(await page.evaluate(() => window.__shared)).toBeNull();
   });
 
@@ -172,7 +181,7 @@ test.describe('appli installée sur iPhone : le bilan devient un fichier PDF à 
     await login(page);
     await page.getByRole('button', { name: 'Stats' }).click();
     await page.getByRole('button', { name: /Exporter en PDF/ }).click();
-    const dialog = page.getByRole('dialog', { name: 'PDF prêt' });
+    const dialog = page.getByRole('dialog', { name: 'Aperçu du PDF' });
     await expect(dialog).toBeVisible({ timeout: 60000 });
     const download = page.waitForEvent('download');
     await dialog.getByRole('button', { name: 'Télécharger' }).click();
@@ -186,23 +195,36 @@ test('navigateur dont la pop-up est refusée : même parcours, plus de message �
   await login(page);
   await page.getByRole('button', { name: 'Stats' }).click();
   await page.getByRole('button', { name: /Exporter en PDF/ }).click();
-  await expect(page.getByRole('dialog', { name: 'PDF prêt' })).toBeVisible({ timeout: 60000 });
+  await expect(page.getByRole('dialog', { name: 'Aperçu du PDF' })).toBeVisible({ timeout: 60000 });
   await expect(page.getByRole('status').filter({ hasText: 'pop-up' })).toHaveCount(0);
 });
 
 test.describe('écran d\'iPhone (390 px, 3×, tactile)', () => {
   test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
 
-  test('le PDF A4 est le même que sur grand écran : la largeur de la fenêtre ne change pas la mise en page', async ({ page }) => {
+  test('l\'aperçu tient dans l\'écran, « Agrandir » le rend lisible en le faisant défiler, le PDF reste A4', async ({ page }) => {
     await installFakeSupabase(page, seed(12));
     await iphoneApp(page);
     await login(page);
     await page.getByRole('button', { name: 'Stats' }).click();
     await page.getByRole('button', { name: /Exporter en PDF/ }).click();
-    const dialog = page.getByRole('dialog', { name: 'PDF prêt' });
+    const dialog = page.getByRole('dialog', { name: 'Aperçu du PDF' });
     await expect(dialog).toBeVisible({ timeout: 60000 });
-    await dialog.getByRole('button', { name: 'Partager' }).tap();
-    await expect(dialog).toBeHidden();
+    const img = dialog.locator('.pdf-page img');
+    await expect.poll(() => img.evaluate((i) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
+    const scroller = dialog.locator('.pdf-preview-scroll');
+    const fit = await img.boundingBox();
+    expect(fit.width).toBeLessThanOrEqual(390); // une page entière dans la largeur de l'écran, rien à glisser sur les côtés
+    expect(await scroller.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (process.env.PDF_SHOT) await page.screenshot({ path: `${process.env.PDF_SHOT}-fit.png` });
+    await dialog.getByRole('button', { name: 'Agrandir' }).tap();
+    expect((await img.boundingBox()).width).toBeGreaterThan(fit.width * 2);
+    expect(await scroller.evaluate((el) => el.scrollWidth > el.clientWidth && el.scrollHeight > el.clientHeight)).toBe(true); // agrandie, la page se fait défiler dans les deux sens
+    if (process.env.PDF_SHOT) await page.screenshot({ path: `${process.env.PDF_SHOT}-zoom.png` });
+    await dialog.getByRole('button', { name: 'Réduire' }).tap();
+    expect((await img.boundingBox()).width).toBeLessThanOrEqual(390);
+    await dialog.getByRole('button', { name: 'Partager / Imprimer' }).tap();
+    await expect.poll(() => page.evaluate(() => window.__shared !== null)).toBe(true);
     const shared = await page.evaluate(() => window.__shared);
     test.skip(!has('pdfinfo') || !has('pdftoppm'), 'poppler absent');
     const { pages, tops } = inspect(shared.base64);
