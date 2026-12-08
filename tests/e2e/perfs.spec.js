@@ -214,5 +214,17 @@ test('temps de passage : une course s’ouvre au toucher ; le bilan PDF les list
   await row.click();
   await expect(panel).toBeHidden();
   await screen.getByRole('button', { name: 'Exporter le bilan PDF' }).click();
-  await expect.poll(() => page.evaluate(() => window.__pdf.html)).toContain('50 : 42.28 · 100 : 1:32.21 (49.93) · 150 : 2:24.31 (52.10) · 200 : 3:13.53 (49.22)');
+  await expect.poll(() => page.evaluate(() => window.__pdf.html)).toContain('class="sp-grid"');
+  // Dans le bilan : une ligne par passage — distance, (temps du tronçon), temps cumulé ; le premier passage n'écrit son temps qu'une fois
+  const lines = await page.evaluate(() => {
+    const doc = new DOMParser().parseFromString(window.__pdf.html, 'text/html');
+    return [...doc.querySelectorAll('.sp-col')].map((col) => {
+      const cells = (cls) => [...col.querySelectorAll(cls)].map((e) => e.textContent);
+      return cells('.sp-d').map((d, i) => [d, cells('.sp-l')[i], cells('.sp-c')[i]]);
+    });
+  });
+  // La course figure dans les records et dans l'historique : chaque fois avec le même tableau de passages
+  const expected = [['50', '(42.28)', ''], ['100', '(49.93)', '1:32.21'], ['150', '(52.10)', '2:24.31'], ['200', '(49.22)', '3:13.53']];
+  expect(lines.length).toBeGreaterThanOrEqual(1);
+  for (const col of lines) expect(col).toEqual(expected);
 });

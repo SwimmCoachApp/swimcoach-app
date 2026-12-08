@@ -214,9 +214,41 @@ describe('temps de passage', () => {
     expect(splitsOf({ splits: null })).toEqual([]);
     expect(splitsOf({ splits: [{ dist: 50, split_display: '29.10' }] })).toEqual([]);
   });
-  test('splitsLine : ligne du bilan PDF', async () => {
-    const { splitsLine } = await import('../../src/features/perfs/view.js');
-    expect(splitsLine(p)).toBe('50 : 42.28 · 100 : 1:32.21 (49.93) · 150 : 2:24.31');
-    expect(splitsLine({ splits: null })).toBe('');
+  const columnsOf = (markup) => {
+    const box = document.createElement('div');
+    box.innerHTML = markup;
+    return [...box.querySelectorAll('.sp-col')].map((col) => {
+      const cell = (cls) => [...col.querySelectorAll(cls)].map((e) => e.textContent);
+      return cell('.sp-d').map((d, i) => [d, cell('.sp-l')[i], cell('.sp-c')[i]]);
+    });
+  };
+  test('splitsGridHtml : une ligne par passage, en colonnes — distance, (temps du tronçon), temps cumulé', async () => {
+    const { splitsGridHtml } = await import('../../src/features/perfs/view.js');
+    // 1er passage : le temps du tronçon est le temps cumulé, il n'est écrit qu'une fois
+    expect(columnsOf(splitsGridHtml(p))).toEqual([[['50', '(42.28)', ''], ['100', '(49.93)', '1:32.21'], ['150', '', '2:24.31']]]);
+    expect(splitsGridHtml({ splits: null })).toBe('');
+    expect(splitsGridHtml({ splits: [{ dist: 50, split_display: '29.10' }] })).toBe('');
+  });
+  test('splitsGridHtml : une course longue passe en plusieurs colonnes de 8 lignes, dans l\'ordre, pour ne pas allonger la page', async () => {
+    const { splitsGridHtml } = await import('../../src/features/perfs/view.js');
+    const long = { splits: Array.from({ length: 20 }, (_, i) => ({ dist: 50 * (i + 1), split_display: `${i + 1}:00.00`, lap_display: '(30.00)' })) };
+    const cols = columnsOf(splitsGridHtml(long));
+    expect(cols.map((c) => c.length)).toEqual([8, 8, 4]);
+    expect(cols.flat().map(([d]) => d)).toEqual(Array.from({ length: 20 }, (_, i) => String(50 * (i + 1))));
+  });
+  test('splitsGridHtml : les temps importés sont échappés', async () => {
+    const { splitsGridHtml } = await import('../../src/features/perfs/view.js');
+    const out = splitsGridHtml({ splits: [{ dist: 50, split_display: '<b>x</b>', lap_display: '' }, { dist: 100, split_display: '1:00.00', lap_display: '(<i>y</i>)' }] });
+    expect(out).not.toMatch(/<b>|<i>/);
+    expect(out).toContain('&lt;b&gt;x&lt;/b&gt;');
+  });
+  test('le bilan PDF montre les passages en colonnes sous la course, plus en ligne', () => {
+    upsertLocal('performances', { id: 'p-sp', swimmer_id: 'leo', competition_id: '1', competition_name: 'Meeting', competition_date: '2026-10-10', pool: '25m', event_code: '1', phase: 'series', time_ms: 31000, time_display: '00:31.00', status: 'ok', points: 600,
+      splits: [{ dist: 50, split_display: '45.91', lap_display: '(45.91)' }, { dist: 100, split_display: '1:35.91', lap_display: '(50.00)' }] });
+    const doc = bilanPdfHtml('leo', { teamName: 'TOAC Natation', now: new Date(2026, 10, 20) });
+    expect(doc).toContain('<tr class="splits-row"><td colspan="7"><div class="sp-grid">');
+    expect(doc).toContain('(50.00)');
+    expect(doc).toContain('1:35.91');
+    expect(doc).not.toContain(' · 100 : '); // l'ancienne ligne « 50 : 45.91 · 100 : … »
   });
 });
